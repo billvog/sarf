@@ -4,6 +4,7 @@ pub enum EntryKind {
     Dir,
 }
 
+#[derive(Debug)]
 pub struct EntryMeta {
     pub kind: EntryKind,
     pub path: String,

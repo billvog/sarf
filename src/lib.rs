@@ -3,6 +3,7 @@ mod format;
 mod validation;
 
 pub mod error;
+pub mod ops;
 pub mod reader;
 pub mod writer;
 

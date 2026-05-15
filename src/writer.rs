@@ -1,5 +1,5 @@
-use std::fs::File;
-use std::io::Write;
+use std::fs::{File, OpenOptions};
+use std::io::{Seek, Write};
 use std::path::Path;
 
 use crate::error::{Error, Result};
@@ -15,6 +15,13 @@ impl ArchiveWriter<File> {
         let file = File::create(path)?;
         Self::new(file)
     }
+
+    pub fn open_existing(path: &Path) -> Result<Self> {
+        let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+        file.seek(std::io::SeekFrom::End(-1))?;
+
+        Self::from_existing(file)
+    }
 }
 
 impl<W: Write> ArchiveWriter<W> {
@@ -22,6 +29,10 @@ impl<W: Write> ArchiveWriter<W> {
         inner.write_all(MAGIC)?;
         inner.write_all(&[VERSION])?;
 
+        Ok(Self { inner })
+    }
+
+    pub fn from_existing(inner: W) -> Result<Self> {
         Ok(Self { inner })
     }
 
