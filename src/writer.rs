@@ -11,16 +11,27 @@ pub struct ArchiveWriter<W: Write> {
 }
 
 impl ArchiveWriter<File> {
+    /// Creates archive in disk
     pub fn create(path: &Path) -> Result<Self> {
         let file = File::create(path)?;
         Self::new(file)
     }
 
+    /// Opens existing archive from disk
     pub fn open_existing(path: &Path) -> Result<Self> {
         let mut file = OpenOptions::new().read(true).write(true).open(path)?;
         file.seek(std::io::SeekFrom::End(-1))?;
 
         Self::from_existing(file)
+    }
+
+    /// Opens archives, and handles creation if doesn't exist in disk
+    pub fn open(path: &Path) -> Result<Self> {
+        if path.exists() {
+            Self::open_existing(path)
+        } else {
+            Self::create(path)
+        }
     }
 }
 

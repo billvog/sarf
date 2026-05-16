@@ -12,6 +12,7 @@ pub enum Error {
     NotFound(String),
     UnexpectedEof,
     InvalidKind(u8),
+    DuplicateEntry(String),
 }
 
 impl fmt::Display for Error {
@@ -25,6 +26,7 @@ impl fmt::Display for Error {
             Error::NotFound(p) => write!(f, "entry not found: {p}"),
             Error::UnexpectedEof => write!(f, "unexpected end of archive"),
             Error::InvalidKind(k) => write!(f, "invalid entry kind: {k}"),
+            Error::DuplicateEntry(e) => write!(f, "duplicate entry: {e}"),
         }
     }
 }
@@ -56,7 +58,7 @@ mod tests {
 
     #[test]
     fn from_io_works() {
-        let io_err = io::Error::new(io::ErrorKind::Other, "boom");
+        let io_err = io::Error::other("boom");
         let e: Error = io_err.into();
         assert!(matches!(e, Error::Io(_)));
     }

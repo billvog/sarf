@@ -1,9 +1,16 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use clap::{Command, arg};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() {
+    if let Err(err) = run() {
+        eprintln!("{err}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> sarf::Result<()> {
     let matches = cli().get_matches();
 
     match matches.subcommand() {
@@ -18,7 +25,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("Permissions\tSize\tDate Modified\tName");
             for entry in entries {
                 print!("{}\t", fmt_mode(&entry));
-                print!("{}\t", fmt_size(entry.data_len));
+                print!(
+                    "{}\t",
+                    if entry.kind == sarf::EntryKind::File {
+                        fmt_size(entry.data_len)
+                    } else {
+                        "-".into()
+                    }
+                );
                 print!("{}\t", fmt_mtime(entry.mtime));
                 print!("{}", entry.path);
                 println!()
@@ -29,7 +43,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let target = sub_matches.get_one::<PathBuf>("path").expect("required");
             let stored_as = compute_stored_as(target)?;
 
-            sarf::add_file(archive, target, &stored_as)?;
+            let ctx = AddCtx { archive };
+            recursive_add_path(&ctx, target, &stored_as)?;
+
             println!("added {stored_as}");
         }
         Some(("remove", sub_matches)) => {
@@ -101,6 +117,58 @@ fn cli() -> Command {
         )
 }
 
+struct AddCtx<'a> {
+    archive: &'a Path,
+}
+
+fn recursive_add_path(ctx: &AddCtx<'_>, current: &Path, stored_as: &str) -> sarf::Result<()> {
+    let root_meta = std::fs::symlink_metadata(current)?;
+    let root_ft = root_meta.file_type();
+
+    if root_ft.is_dir() {
+        sarf::add_dir(ctx.archive, current, stored_as)?;
+
+        for entry in std::fs::read_dir(current)? {
+            let entry = entry?;
+            let entry_path = entry.path();
+
+            let entry_file_name = entry.file_name();
+            let entry_file_name = entry_file_name
+                .to_str()
+                .ok_or(sarf::Error::BadPath("not utf-8".into()))?;
+            let entry_file_name = entry_file_name.replace('\\', "/");
+
+            let entry_stored_as = join_stored_path(stored_as, &entry_file_name);
+
+            let meta = std::fs::symlink_metadata(&entry_path)?;
+            let ft = meta.file_type();
+
+            if ft.is_dir() {
+                recursive_add_path(ctx, &entry_path, &entry_stored_as)?;
+            } else if ft.is_file() {
+                sarf::add_file(ctx.archive, &entry_path, &entry_stored_as)?;
+            } else if ft.is_symlink() {
+                println!("skipping symlink {}", entry_path.display());
+                continue;
+            }
+        }
+    } else if root_ft.is_file() {
+        sarf::add_file(ctx.archive, current, stored_as)?;
+    } else if root_ft.is_symlink() {
+        println!("skipping symlink {}", current.display());
+    }
+
+    Ok(())
+}
+
+fn join_stored_path(parent: &str, child: &str) -> String {
+    if parent.is_empty() {
+        return String::from(child);
+    }
+
+    format!("{parent}/{child}")
+}
+
 fn mode_str(mode: u32) -> String {
     let bits = [
         (0o400, 'r'),
@@ -151,7 +219,7 @@ fn fmt_size(bytes: u64) -> String {
     }
 }
 
-fn compute_stored_as(input: &PathBuf) -> sarf::Result<String> {
+fn compute_stored_as(input: &Path) -> sarf::Result<String> {
     let s = input
         .to_str()
         .ok_or(sarf::Error::BadPath("not utf-8".into()))?;
@@ -161,6 +229,9 @@ fn compute_stored_as(input: &PathBuf) -> sarf::Result<String> {
 
     // strip leading '/'
     let s = s.strip_prefix("/").unwrap_or(s);
+
+    // replace windows backslash
+    let s = s.replace('\\', "/");
 
     // check if empty
     if s.is_empty() {

@@ -13,6 +13,9 @@ pub fn validate_path(p: &str) -> Result<()> {
     if p.split('/').any(|x| x == "..") {
         return Err(Error::BadPath(format!("contains '..': {p}")));
     }
+    if p.split('/').any(|x| x.is_empty()) {
+        return Err(Error::BadPath(format!("contains '//': {p}")));
+    }
     Ok(())
 }
 
@@ -47,15 +50,16 @@ mod tests {
             validate_path("some/../file"),
             Err(Error::BadPath(_))
         ));
+
         assert!(matches!(
-            validate_path("some/../other/../file"),
+            validate_path("some//file"),
             Err(Error::BadPath(_))
-        ))
+        ));
     }
 
     #[test]
     fn accepts_valid_paths() {
-        assert!(matches!(validate_path("test"), Ok(_)));
-        assert!(matches!(validate_path("some/file"), Ok(_)));
+        assert!(validate_path("test").is_ok());
+        assert!(validate_path("some/file").is_ok());
     }
 }

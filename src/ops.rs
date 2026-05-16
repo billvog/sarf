@@ -29,7 +29,11 @@ pub fn list_archive(archive: &Path) -> Result<Vec<EntryMeta>> {
 }
 
 pub fn add_file(archive: &Path, src: &Path, stored_as: &str) -> Result<()> {
-    let mut writer = ArchiveWriter::open_existing(archive)?;
+    if has_entry(archive, stored_as)? == true {
+        return Err(Error::DuplicateEntry(stored_as.into()));
+    }
+
+    let mut writer = ArchiveWriter::open(archive)?;
 
     let src_file = OpenOptions::new().read(true).open(src)?;
     let metadata = src_file.metadata()?;
@@ -49,10 +53,23 @@ pub fn add_file(archive: &Path, src: &Path, stored_as: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn add_dir(archive: &Path, stored_as: &str) -> Result<()> {
-    let mut writer = ArchiveWriter::open_existing(archive)?;
+pub fn add_dir(archive: &Path, src: &Path, stored_as: &str) -> Result<()> {
+    if has_entry(archive, stored_as)? == true {
+        return Err(Error::DuplicateEntry(stored_as.into()));
+    }
 
-    writer.append_dir(stored_as, 0o755, 0)?;
+    let mut writer = ArchiveWriter::open(archive)?;
+
+    let metadata = fs::metadata(src)?;
+
+    let mode = metadata.permissions().mode() & 0o7777;
+    let mtime = metadata
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|x| x.as_secs() as i64)
+        .unwrap_or(0);
+
+    writer.append_dir(stored_as, mode, mtime)?;
     writer.finish()?;
 
     Ok(())
@@ -148,6 +165,19 @@ pub fn extract_one(archive: &Path, stored_as: &str, out: &Path) -> Result<()> {
     Ok(())
 }
 
+fn has_entry(archive: &Path, stored_as: &str) -> Result<bool> {
+    let mut reader = ArchiveReader::open(archive)?;
+    while let Some(meta) = reader.next_entry()? {
+        if meta.path == stored_as {
+            return Ok(true);
+        }
+
+        reader.skip_entry_data(&meta)?;
+    }
+
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -156,9 +186,8 @@ mod tests {
     };
     use tempfile::{NamedTempFile, TempDir};
 
-    use crate::{Error, entry::EntryKind};
-
     use super::*;
+    use crate::{Error, entry::EntryKind};
 
     /// Helper that creates empty temp archive.
     fn temp_archive() -> (TempDir, PathBuf) {
@@ -188,6 +217,8 @@ mod tests {
     }
 
     mod add {
+        use tempfile::tempdir;
+
         use super::*;
 
         #[test]
@@ -210,11 +241,12 @@ mod tests {
         fn multiple_entries() {
             let (_dir1, file1) = temp_file("file1".into(), b"hello world");
             let (_dir2, file2) = temp_file("file2".into(), b"this is sarf");
+            let dir1 = tempdir().unwrap();
 
             let (_dir, pathbuf) = temp_archive();
 
             add_file(&pathbuf, &file1, "file1").unwrap();
-            add_dir(&pathbuf, "dir").unwrap();
+            add_dir(&pathbuf, dir1.path(), "dir").unwrap();
             add_file(&pathbuf, &file2, "dir/file2").unwrap();
 
             let entries = list_archive(&pathbuf).unwrap();
