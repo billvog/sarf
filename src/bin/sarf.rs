@@ -276,6 +276,9 @@ fn compute_stored_as(input: &Path) -> sarf::Result<String> {
     // strip leading '/'
     let s = s.strip_prefix("/").unwrap_or(s);
 
+    // strip trailing '/'
+    let s = s.strip_suffix("/").unwrap_or(s);
+
     // replace windows backslash
     let s = s.replace('\\', "/");
 

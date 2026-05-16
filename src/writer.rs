@@ -80,6 +80,13 @@ impl<W: Write> ArchiveWriter<W> {
     pub fn append_dir(&mut self, rel_path: &str, mode: u32, mtime: i64) -> Result<()> {
         validate_path(rel_path)?;
 
+        // ensure suffix '/' on dirs
+        let rel_path = if rel_path.ends_with("/") {
+            rel_path
+        } else {
+            &format!("{}/", rel_path)
+        };
+
         let rel_path_len: u16 = rel_path
             .len()
             .try_into()

@@ -156,7 +156,7 @@ mod tests {
         r.skip_entry_data(&e1).unwrap();
 
         let e2 = r.next_entry().unwrap().unwrap();
-        assert_eq!(e2.path, "d");
+        assert_eq!(e2.path, "d/");
         assert_eq!(e2.kind, EntryKind::Dir);
         r.skip_entry_data(&e2).unwrap();
 

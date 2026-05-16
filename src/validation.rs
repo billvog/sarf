@@ -2,21 +2,40 @@ use crate::error::{Error, Result};
 
 pub fn validate_path(p: &str) -> Result<()> {
     if p.is_empty() {
-        return Err(Error::BadPath("empty".into()));
+        return Err(bad_path("empty"));
+    }
+    if p == "." {
+        return Err(bad_path("cannot be '.'"));
+    }
+    if p.starts_with("./") {
+        return Err(bad_path(format!("starts with './': {p}")));
     }
     if p.starts_with('/') {
-        return Err(Error::BadPath(format!("leading slash: {p}")));
+        return Err(bad_path(format!("leading slash: {p}")));
     }
     if p.contains('\0') {
-        return Err(Error::BadPath(format!("contains NUL byte: {p}")));
+        return Err(bad_path(format!("contains NUL byte: {p}")));
     }
-    if p.split('/').any(|x| x == "..") {
-        return Err(Error::BadPath(format!("contains '..': {p}")));
+
+    let mut components = p.split('/');
+    if components.any(|x| x == "..") {
+        return Err(bad_path(format!("contains '..': {p}")));
     }
-    if p.split('/').any(|x| x.is_empty()) {
-        return Err(Error::BadPath(format!("contains '//': {p}")));
+
+    let mut components = p.split('/');
+    if p.ends_with('/') {
+        let _ = components.next_back();
     }
+
+    if components.any(|x| x.is_empty()) {
+        return Err(bad_path(format!("contains '//': {p}")));
+    }
+
     Ok(())
+}
+
+fn bad_path(msg: impl Into<String>) -> Error {
+    Error::BadPath(msg.into())
 }
 
 #[cfg(test)]
@@ -26,6 +45,15 @@ mod tests {
     #[test]
     fn rejects_empty() {
         assert!(matches!(validate_path(""), Err(Error::BadPath(_))));
+    }
+
+    #[test]
+    fn rejects_dot_prefix_forms() {
+        assert!(matches!(validate_path("."), Err(Error::BadPath(_))));
+        assert!(matches!(
+            validate_path("./some/file"),
+            Err(Error::BadPath(_))
+        ));
     }
 
     #[test]
@@ -61,5 +89,6 @@ mod tests {
     fn accepts_valid_paths() {
         assert!(validate_path("test").is_ok());
         assert!(validate_path("some/file").is_ok());
+        assert!(validate_path("some/file/").is_ok());
     }
 }

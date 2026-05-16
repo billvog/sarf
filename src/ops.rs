@@ -82,10 +82,11 @@ pub fn remove_entry(archive: &Path, stored_as: &str) -> Result<()> {
     let temp = tempfile::NamedTempFile::new_in(archive.parent().unwrap_or(Path::new(".")))?;
     let mut writer = ArchiveWriter::new(&temp)?;
 
+    let is_dir = stored_as.ends_with('/');
     let mut found = false;
 
     while let Some(meta) = reader.next_entry()? {
-        if meta.path == stored_as {
+        if (is_dir && meta.path.starts_with(stored_as)) || meta.path == stored_as {
             found = true;
             reader.skip_entry_data(&meta)?;
             continue;
@@ -257,7 +258,7 @@ mod tests {
             assert_eq!(entries[0].data_len, 11);
             assert_eq!(entries[0].kind, EntryKind::File);
 
-            assert_eq!(entries[1].path, "dir");
+            assert_eq!(entries[1].path, "dir/");
             assert_eq!(entries[1].data_len, 0);
             assert_eq!(entries[1].kind, EntryKind::Dir);
 
@@ -282,7 +283,7 @@ mod tests {
         use super::*;
 
         #[test]
-        fn existing() {
+        fn removes_single() {
             let (_dir1, file1) = temp_file("keep".into(), b"hello world");
             let (_dir2, file2) = temp_file("drop".into(), b"this is sarf");
             let (_dir, pathbuf) = temp_archive();
@@ -290,6 +291,26 @@ mod tests {
             add_file(&pathbuf, &file1, "keep").unwrap();
             add_file(&pathbuf, &file2, "drop").unwrap();
             remove_entry(&pathbuf, "drop").unwrap();
+
+            let entries = list_archive(&pathbuf).unwrap();
+
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].path, "keep");
+        }
+
+        #[test]
+        fn removes_nested() {
+            let (_dir1, file1) = temp_file("keep".into(), b"hello world");
+            let (_dir2, file2) = temp_file("drop".into(), b"this is sarf");
+            let dir1 = tempfile::tempdir().unwrap();
+
+            let (_dir, pathbuf) = temp_archive();
+
+            add_file(&pathbuf, &file1, "keep").unwrap();
+            add_dir(&pathbuf, &dir1.path(), "drop").unwrap();
+            add_file(&pathbuf, &file2, "drop/nested").unwrap();
+
+            remove_entry(&pathbuf, "drop/").unwrap();
 
             let entries = list_archive(&pathbuf).unwrap();
 
