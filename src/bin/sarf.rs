@@ -14,58 +14,11 @@ fn run() -> sarf::Result<()> {
     let matches = cli().get_matches();
 
     match matches.subcommand() {
-        Some(("create", sub_matches)) => {
-            let archive = sub_matches.get_one::<PathBuf>("archive").expect("required");
-            sarf::create_archive(archive)?;
-        }
-        Some(("list", sub_matches)) => {
-            let archive = sub_matches.get_one::<PathBuf>("archive").expect("required");
-            let entries = sarf::list_archive(archive)?;
-
-            println!("Permissions\tSize\tDate Modified\tName");
-            for entry in entries {
-                print!("{}\t", fmt_mode(&entry));
-                print!(
-                    "{}\t",
-                    if entry.kind == sarf::EntryKind::File {
-                        fmt_size(entry.data_len)
-                    } else {
-                        "-".into()
-                    }
-                );
-                print!("{}\t", fmt_mtime(entry.mtime));
-                print!("{}", entry.path);
-                println!()
-            }
-        }
-        Some(("add", sub_matches)) => {
-            let archive = sub_matches.get_one::<PathBuf>("archive").expect("required");
-            let target = sub_matches.get_one::<PathBuf>("path").expect("required");
-            let stored_as = compute_stored_as(target)?;
-
-            let ctx = AddCtx { archive };
-            recursive_add_path(&ctx, target, &stored_as)?;
-
-            println!("added {stored_as}");
-        }
-        Some(("remove", sub_matches)) => {
-            let archive = sub_matches.get_one::<PathBuf>("archive").expect("required");
-            let target = sub_matches.get_one::<String>("path").expect("required");
-
-            sarf::remove_entry(archive, target)?;
-            println!("removed {target}");
-        }
-        Some(("extract", sub_matches)) => {
-            let archive = sub_matches.get_one::<PathBuf>("archive").expect("required");
-            let target = sub_matches.get_one::<String>("path").expect("required");
-            let output = sub_matches
-                .get_one::<PathBuf>("out")
-                .cloned()
-                .unwrap_or(PathBuf::from(target));
-
-            sarf::extract_one(archive, target, &output)?;
-            println!("extracted {target} to {}", output.to_str().unwrap());
-        }
+        Some(("create", sub_matches)) => handle_create(sub_matches)?,
+        Some(("list", sub_matches)) => handle_list(sub_matches)?,
+        Some(("add", sub_matches)) => handle_add(sub_matches)?,
+        Some(("remove", sub_matches)) => handle_remove(sub_matches)?,
+        Some(("extract", sub_matches)) => handle_extract(sub_matches)?,
         _ => {
             todo!()
         }
@@ -117,8 +70,91 @@ fn cli() -> Command {
         )
 }
 
+fn handle_create(sub_matches: &clap::ArgMatches) -> sarf::Result<()> {
+    let archive = sub_matches.get_one::<PathBuf>("archive").expect("required");
+    sarf::create_archive(archive)?;
+    Ok(())
+}
+
+fn handle_list(sub_matches: &clap::ArgMatches) -> sarf::Result<()> {
+    let archive = sub_matches.get_one::<PathBuf>("archive").expect("required");
+    let entries = sarf::list_archive(archive)?;
+
+    println!("Permissions\tSize\tDate Modified\tName");
+    for entry in entries {
+        print!("{}\t", fmt_mode(&entry));
+        print!(
+            "{}\t",
+            if entry.kind == sarf::EntryKind::File {
+                fmt_size(entry.data_len)
+            } else {
+                "-".into()
+            }
+        );
+        print!("{}\t", fmt_mtime(entry.mtime));
+        print!("{}", entry.path);
+        println!()
+    }
+
+    Ok(())
+}
+
+fn handle_add(sub_matches: &clap::ArgMatches) -> sarf::Result<()> {
+    let archive = sub_matches.get_one::<PathBuf>("archive").expect("required");
+    let target = sub_matches.get_one::<PathBuf>("path").expect("required");
+
+    let stored_as = compute_stored_as(target)?;
+    let archive_realpath = ensure_archive_realpath(archive)?;
+
+    let ctx = AddCtx {
+        archive,
+        archive_realpath: &archive_realpath,
+    };
+    recursive_add_path(&ctx, target, &stored_as)?;
+
+    println!("added {stored_as}");
+
+    Ok(())
+}
+
+fn handle_remove(sub_matches: &clap::ArgMatches) -> sarf::Result<()> {
+    let archive = sub_matches.get_one::<PathBuf>("archive").expect("required");
+    let target = sub_matches.get_one::<String>("path").expect("required");
+
+    sarf::remove_entry(archive, target)?;
+    println!("removed {target}");
+
+    Ok(())
+}
+
+fn handle_extract(sub_matches: &clap::ArgMatches) -> sarf::Result<()> {
+    let archive = sub_matches.get_one::<PathBuf>("archive").expect("required");
+    let target = sub_matches.get_one::<String>("path").expect("required");
+    let output = sub_matches
+        .get_one::<PathBuf>("out")
+        .cloned()
+        .unwrap_or(PathBuf::from(target));
+
+    sarf::extract_one(archive, target, &output)?;
+    println!("extracted {target} to {}", output.to_str().unwrap());
+
+    Ok(())
+}
+
 struct AddCtx<'a> {
     archive: &'a Path,
+    archive_realpath: &'a Path,
+}
+
+fn ensure_archive_realpath(archive: &Path) -> sarf::Result<PathBuf> {
+    match std::fs::canonicalize(archive) {
+        Ok(p) => Ok(p),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            sarf::create_archive(archive)?;
+            Ok(std::fs::canonicalize(archive)?)
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn recursive_add_path(ctx: &AddCtx<'_>, current: &Path, stored_as: &str) -> sarf::Result<()> {
@@ -146,17 +182,27 @@ fn recursive_add_path(ctx: &AddCtx<'_>, current: &Path, stored_as: &str) -> sarf
             if ft.is_dir() {
                 recursive_add_path(ctx, &entry_path, &entry_stored_as)?;
             } else if ft.is_file() {
-                sarf::add_file(ctx.archive, &entry_path, &entry_stored_as)?;
+                recursive_add_file(ctx, &entry_path, &entry_stored_as)?;
             } else if ft.is_symlink() {
-                println!("skipping symlink {}", entry_path.display());
-                continue;
+                eprintln!("skipping symlink {}", entry_path.display());
             }
         }
     } else if root_ft.is_file() {
-        sarf::add_file(ctx.archive, current, stored_as)?;
+        recursive_add_file(ctx, current, stored_as)?;
     } else if root_ft.is_symlink() {
-        println!("skipping symlink {}", current.display());
+        eprintln!("skipping symlink {}", current.display());
     }
+
+    Ok(())
+}
+
+fn recursive_add_file(ctx: &AddCtx<'_>, src: &Path, stored_as: &str) -> sarf::Result<()> {
+    let entry_realpath = std::fs::canonicalize(src)?;
+    if ctx.archive_realpath == entry_realpath {
+        return Ok(());
+    }
+
+    sarf::add_file(ctx.archive, src, stored_as)?;
 
     Ok(())
 }

@@ -29,7 +29,7 @@ pub fn list_archive(archive: &Path) -> Result<Vec<EntryMeta>> {
 }
 
 pub fn add_file(archive: &Path, src: &Path, stored_as: &str) -> Result<()> {
-    if has_entry(archive, stored_as)? == true {
+    if has_entry(archive, stored_as)? {
         return Err(Error::DuplicateEntry(stored_as.into()));
     }
 
@@ -54,7 +54,7 @@ pub fn add_file(archive: &Path, src: &Path, stored_as: &str) -> Result<()> {
 }
 
 pub fn add_dir(archive: &Path, src: &Path, stored_as: &str) -> Result<()> {
-    if has_entry(archive, stored_as)? == true {
+    if has_entry(archive, stored_as)? {
         return Err(Error::DuplicateEntry(stored_as.into()));
     }
 
