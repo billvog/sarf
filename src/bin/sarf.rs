@@ -105,7 +105,7 @@ fn handle_add(sub_matches: &clap::ArgMatches) -> sarf::Result<()> {
         .to_str()
         .ok_or(sarf::Error::BadPath("not utf-8".into()))?;
 
-    sarf::add_path(archive, target, &stored_as)?;
+    sarf::add_path(archive, target, stored_as)?;
 
     println!("added {}", sarf::normalize_entry_path(stored_as)?);
 

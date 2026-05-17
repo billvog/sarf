@@ -90,13 +90,14 @@ pub fn add_file(ctx: &mut ArchiveContext<'_>, src: &Path, stored_as: &str) -> Re
 
     index_insert_file(ctx.index, &stored_as)?;
 
-    let src_file = OpenOptions::new().read(true).open(src)?;
+    let mut src_file = OpenOptions::new().read(true).open(src)?;
     let metadata = src_file.metadata()?;
 
     let (mode, mtime) = mode_mtime_from_metadata(&metadata)?;
-    let data = std::fs::read(src)?;
+    let size = metadata.len();
 
-    ctx.writer.append_file(&stored_as, &data, mode, mtime)?;
+    ctx.writer
+        .append_file_from_reader(&stored_as, mode, mtime, &mut src_file, size)?;
 
     Ok(())
 }

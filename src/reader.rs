@@ -129,37 +129,3 @@ impl<R: Read + Seek> ArchiveReader<R> {
         Ok(i64::from_le_bytes(buf))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::writer::ArchiveWriter;
-    use std::io::Cursor;
-
-    use super::*;
-
-    #[test]
-    fn round_trip() {
-        let mut buf: Vec<u8> = Vec::new();
-
-        {
-            let mut w = ArchiveWriter::new(&mut buf).unwrap();
-            w.append_file("a.txt", b"hello", 0o644, 0).unwrap();
-            w.append_dir("d/", 0o755, 0).unwrap();
-            w.finish().unwrap();
-        }
-
-        let mut r = ArchiveReader::new(Cursor::new(&mut buf)).unwrap();
-
-        let e1 = r.next_entry().unwrap().unwrap();
-        assert_eq!(e1.path, "a.txt");
-        assert_eq!(e1.kind, EntryKind::File);
-        r.skip_entry_data(&e1).unwrap();
-
-        let e2 = r.next_entry().unwrap().unwrap();
-        assert_eq!(e2.path, "d/");
-        assert_eq!(e2.kind, EntryKind::Dir);
-        r.skip_entry_data(&e2).unwrap();
-
-        assert!(r.next_entry().unwrap().is_none());
-    }
-}

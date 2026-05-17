@@ -1,10 +1,10 @@
 use std::fs::{File, OpenOptions};
-use std::io::{Seek, Write};
+use std::io::{Read, Seek, Write};
 use std::path::Path;
 
 use crate::error::{Error, Result};
-use crate::format;
 use crate::validation::{validate_dir_path, validate_file_path};
+use crate::{EntryKind, EntryMeta, format};
 
 pub struct ArchiveWriter<W: Write> {
     inner: W,
@@ -47,50 +47,92 @@ impl<W: Write> ArchiveWriter<W> {
         Ok(Self { inner })
     }
 
-    pub fn append_file(
-        &mut self,
-        rel_path: &str,
-        data: &[u8],
-        mode: u32,
-        mtime: i64,
-    ) -> Result<()> {
-        validate_file_path(rel_path)?;
+    fn append_meta(&mut self, meta: &EntryMeta) -> Result<()> {
+        match meta.kind {
+            EntryKind::File => validate_file_path(&meta.path)?,
+            EntryKind::Dir => validate_dir_path(&meta.path)?,
+        }
 
-        let rel_path_len: u16 = rel_path
+        let path_len: u16 = meta
+            .path
             .len()
             .try_into()
-            .map_err(|_| Error::BadPath(format!("too long: {rel_path}")))?;
+            .map_err(|_| Error::BadPath(format!("too long: {}", meta.path)))?;
 
+        let meta_kind = if meta.kind == EntryKind::File {
+            format::KIND_FILE
+        } else {
+            format::KIND_DIR
+        };
+
+        self.inner.write_all(&[meta_kind])?;
+        self.inner.write_all(&path_len.to_le_bytes())?;
+        self.inner.write_all(meta.path.as_bytes())?;
+        self.inner.write_all(&meta.mode.to_le_bytes())?;
+        self.inner.write_all(&meta.mtime.to_le_bytes())?;
+        self.inner.write_all(&meta.data_len.to_le_bytes())?;
+
+        Ok(())
+    }
+
+    pub fn append_file(&mut self, path: &str, mode: u32, mtime: i64, data: &[u8]) -> Result<()> {
         let data_len: u64 = data
             .len()
             .try_into()
             .map_err(|_| Error::BadFile("too long".into()))?;
 
-        self.inner.write_all(&[format::KIND_FILE])?;
-        self.inner.write_all(&rel_path_len.to_le_bytes())?;
-        self.inner.write_all(rel_path.as_bytes())?;
-        self.inner.write_all(&mode.to_le_bytes())?;
-        self.inner.write_all(&mtime.to_le_bytes())?;
-        self.inner.write_all(&data_len.to_le_bytes())?;
+        let meta = EntryMeta {
+            data_len,
+            kind: EntryKind::File,
+            mode,
+            mtime,
+            path: path.into(),
+        };
+
+        self.append_meta(&meta)?;
         self.inner.write_all(data)?;
 
         Ok(())
     }
 
-    pub fn append_dir(&mut self, rel_path: &str, mode: u32, mtime: i64) -> Result<()> {
-        validate_dir_path(rel_path)?;
+    pub fn append_file_from_reader<R: Read>(
+        &mut self,
+        path: &str,
+        mode: u32,
+        mtime: i64,
+        reader: &mut R,
+        data_len: u64,
+    ) -> Result<()> {
+        let meta = EntryMeta {
+            data_len,
+            kind: EntryKind::File,
+            mode,
+            mtime,
+            path: path.into(),
+        };
 
-        let rel_path_len: u16 = rel_path
-            .len()
-            .try_into()
-            .map_err(|_| Error::BadPath(format!("too long: {rel_path}")))?;
+        self.append_meta(&meta)?;
+        let bytes_copied = std::io::copy(reader, &mut self.inner)?;
 
-        self.inner.write_all(&[format::KIND_DIR])?;
-        self.inner.write_all(&rel_path_len.to_le_bytes())?;
-        self.inner.write_all(rel_path.as_bytes())?;
-        self.inner.write_all(&mode.to_le_bytes())?;
-        self.inner.write_all(&mtime.to_le_bytes())?;
-        self.inner.write_all(&0u64.to_le_bytes())?; // data len
+        if bytes_copied != data_len {
+            return Err(Error::BadFile(format!(
+                "size changed during copy: expected {data_len} bytes, copied {bytes_copied}"
+            )));
+        }
+
+        Ok(())
+    }
+
+    pub fn append_dir(&mut self, path: &str, mode: u32, mtime: i64) -> Result<()> {
+        let meta = EntryMeta {
+            data_len: 0u64,
+            kind: EntryKind::Dir,
+            mode,
+            mtime,
+            path: path.into(),
+        };
+
+        self.append_meta(&meta)?;
 
         Ok(())
     }
@@ -99,5 +141,29 @@ impl<W: Write> ArchiveWriter<W> {
         self.inner.write_all(&[format::KIND_END])?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+
+    #[test]
+    fn append_file_from_reader_errors_on_len_mismatch() {
+        let src = b"short";
+        let mut src_reader = Cursor::new(src.as_slice());
+        let mut archive_bytes = Vec::new();
+
+        let mut writer = ArchiveWriter::new(&mut archive_bytes).unwrap();
+        let err = writer
+            .append_file_from_reader("a.txt", 0o644, 0, &mut src_reader, (src.len() as u64) + 3)
+            .unwrap_err();
+
+        match err {
+            Error::BadFile(msg) => assert!(msg.contains("expected") && msg.contains("copied")),
+            other => panic!("expected BadFile, got: {other:?}"),
+        }
     }
 }

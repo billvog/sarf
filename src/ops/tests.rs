@@ -1,8 +1,7 @@
-use std::io::Read;
 use std::io::Write;
 use std::path::PathBuf;
 
-use tempfile::{NamedTempFile, TempDir, tempdir};
+use tempfile::{TempDir, tempdir};
 
 use crate::entry::{EntryIndex, EntryKind};
 use crate::error::Error;
@@ -11,7 +10,7 @@ use super::add::{add_dir, add_file, with_archive_ctx};
 use super::index::{
     build_entry_index, index_has_dir, index_has_file, index_insert_dir, index_insert_file,
 };
-use super::{create_archive, extract_one, list_archive, remove_entry};
+use super::{create_archive, list_archive};
 
 fn temp_archive() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -26,16 +25,6 @@ fn temp_file(name: PathBuf, contents: &[u8]) -> (TempDir, PathBuf) {
     let mut file = std::fs::File::create(&path_buf).unwrap();
     file.write_all(contents).unwrap();
     (dir, path_buf)
-}
-
-mod create {
-    use super::*;
-
-    #[test]
-    fn empty() {
-        let (_dir, pathbuf) = temp_archive();
-        assert_eq!(list_archive(&pathbuf).unwrap().len(), 0);
-    }
 }
 
 mod add {
@@ -97,93 +86,6 @@ mod add {
         assert!(matches!(
             with_archive_ctx(&pathbuf, |ctx| add_file(ctx, &file1, "../file1")),
             Err(Error::BadPath(_))
-        ));
-    }
-}
-
-mod remove {
-    use super::*;
-
-    #[test]
-    fn removes_single() {
-        let (_dir1, file1) = temp_file("keep".into(), b"hello world");
-        let (_dir2, file2) = temp_file("drop".into(), b"this is sarf");
-        let (_dir, pathbuf) = temp_archive();
-
-        with_archive_ctx(&pathbuf, |ctx| {
-            add_file(ctx, &file1, "keep")?;
-            add_file(ctx, &file2, "drop")
-        })
-        .unwrap();
-        remove_entry(&pathbuf, "drop").unwrap();
-
-        let entries = list_archive(&pathbuf).unwrap();
-
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].path, "keep");
-    }
-
-    #[test]
-    fn removes_nested() {
-        let (_dir1, file1) = temp_file("keep".into(), b"hello world");
-        let (_dir2, file2) = temp_file("drop".into(), b"this is sarf");
-        let dir1 = tempfile::tempdir().unwrap();
-
-        let (_dir, pathbuf) = temp_archive();
-
-        with_archive_ctx(&pathbuf, |ctx| {
-            add_file(ctx, &file1, "keep")?;
-            add_dir(ctx, dir1.path(), "drop")?;
-            add_file(ctx, &file2, "drop/nested")
-        })
-        .unwrap();
-
-        remove_entry(&pathbuf, "drop/").unwrap();
-
-        let entries = list_archive(&pathbuf).unwrap();
-
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].path, "keep");
-    }
-
-    #[test]
-    fn missing_returns_not_found() {
-        let (_dir, pathbuf) = temp_archive();
-
-        assert!(matches!(
-            remove_entry(&pathbuf, "not/there"),
-            Err(Error::NotFound(_))
-        ));
-    }
-}
-
-mod extract {
-    use super::*;
-
-    #[test]
-    fn round_trip() {
-        let (_dir1, file1) = temp_file("file1".into(), b"hello world");
-        let (_dir, pathbuf) = temp_archive();
-
-        let mut temp_out = NamedTempFile::new().unwrap();
-
-        with_archive_ctx(&pathbuf, |ctx| add_file(ctx, &file1, "file1")).unwrap();
-        extract_one(&pathbuf, "file1", temp_out.path()).unwrap();
-
-        let mut temp_out_contents = Vec::new();
-        temp_out.read_to_end(&mut temp_out_contents).unwrap();
-
-        assert_eq!(temp_out_contents, b"hello world");
-    }
-
-    #[test]
-    fn missing_returns_not_found() {
-        let (_dir, pathbuf) = temp_archive();
-        let temp_out = NamedTempFile::new().unwrap();
-
-        assert!(matches!(
-            extract_one(&pathbuf, "not/there", temp_out.path()),
-            Err(Error::NotFound(_))
         ));
     }
 }

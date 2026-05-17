@@ -35,6 +35,8 @@ pub fn index_has_dir(index: &EntryIndex, path: &str) -> Result<bool> {
 }
 
 pub fn index_insert_file(index: &mut EntryIndex, path: &str) -> Result<()> {
+    // Check if file is already in archive.
+    // It also validates the path.
     let is_duplicate = index_has_file(index, path)?;
     if is_duplicate {
         return Err(Error::DuplicateEntry(path.into()));
@@ -46,6 +48,8 @@ pub fn index_insert_file(index: &mut EntryIndex, path: &str) -> Result<()> {
 }
 
 pub fn index_insert_dir(index: &mut EntryIndex, path: &str) -> Result<()> {
+    // Check if dir is already in archive.
+    // It also validates the path.
     let is_duplicate = index_has_dir(index, path)?;
     if is_duplicate {
         return Err(Error::DuplicateEntry(path.into()));

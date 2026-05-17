@@ -33,7 +33,7 @@ pub fn remove_entry(archive: &Path, stored_as: &str) -> Result<()> {
             EntryKind::File => {
                 let mut sink = Vec::new();
                 reader.read_entry_data(&meta, &mut sink)?;
-                writer.append_file(&meta.path, &sink, meta.mode, meta.mtime)?
+                writer.append_file(&meta.path, meta.mode, meta.mtime, &sink)?
             }
         }
     }
