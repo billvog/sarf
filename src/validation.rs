@@ -1,5 +1,25 @@
 use crate::error::{Error, Result};
 
+pub fn normalize_entry_path(p: &str) -> Result<String> {
+    let p = p.replace('\\', "/");
+    let p = p.trim_start_matches("./").trim_start_matches("/");
+    let p = p.trim_end_matches("/");
+
+    validate_path(p)?;
+
+    Ok(p.to_string())
+}
+
+pub fn normalize_file_path(p: &str) -> Result<String> {
+    normalize_entry_path(p)
+}
+
+pub fn normalize_dir_path(p: &str) -> Result<String> {
+    let p = normalize_entry_path(p)?;
+    let p = format!("{p}/");
+    Ok(p)
+}
+
 pub fn validate_path(p: &str) -> Result<()> {
     if p.is_empty() {
         return Err(bad_path("empty"));
@@ -29,6 +49,26 @@ pub fn validate_path(p: &str) -> Result<()> {
 
     if components.any(|x| x.is_empty()) {
         return Err(bad_path(format!("contains '//': {p}")));
+    }
+
+    Ok(())
+}
+
+pub fn validate_file_path(p: &str) -> Result<()> {
+    validate_path(p)?;
+
+    if p.ends_with('/') {
+        return Err(bad_path(format!("file must not end with '/': {p}")));
+    }
+
+    Ok(())
+}
+
+pub fn validate_dir_path(p: &str) -> Result<()> {
+    validate_path(p)?;
+
+    if !p.ends_with('/') {
+        return Err(bad_path(format!("dir must end with '/': {p}")));
     }
 
     Ok(())

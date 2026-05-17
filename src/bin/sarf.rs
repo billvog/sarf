@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use clap::{Command, arg};
@@ -19,9 +19,7 @@ fn run() -> sarf::Result<()> {
         Some(("add", sub_matches)) => handle_add(sub_matches)?,
         Some(("remove", sub_matches)) => handle_remove(sub_matches)?,
         Some(("extract", sub_matches)) => handle_extract(sub_matches)?,
-        _ => {
-            todo!()
-        }
+        _ => unreachable!("clap enforces subcommand_required(true)"),
     }
 
     Ok(())
@@ -103,16 +101,13 @@ fn handle_add(sub_matches: &clap::ArgMatches) -> sarf::Result<()> {
     let archive = sub_matches.get_one::<PathBuf>("archive").expect("required");
     let target = sub_matches.get_one::<PathBuf>("path").expect("required");
 
-    let stored_as = compute_stored_as(target)?;
-    let archive_realpath = ensure_archive_realpath(archive)?;
+    let stored_as = target
+        .to_str()
+        .ok_or(sarf::Error::BadPath("not utf-8".into()))?;
 
-    let ctx = AddCtx {
-        archive,
-        archive_realpath: &archive_realpath,
-    };
-    recursive_add_path(&ctx, target, &stored_as)?;
+    sarf::add_path(archive, target, &stored_as)?;
 
-    println!("added {stored_as}");
+    println!("added {}", sarf::normalize_entry_path(stored_as)?);
 
     Ok(())
 }
@@ -136,83 +131,9 @@ fn handle_extract(sub_matches: &clap::ArgMatches) -> sarf::Result<()> {
         .unwrap_or(PathBuf::from(target));
 
     sarf::extract_one(archive, target, &output)?;
-    println!("extracted {target} to {}", output.to_str().unwrap());
+    println!("extracted {target} to {}", output.display());
 
     Ok(())
-}
-
-struct AddCtx<'a> {
-    archive: &'a Path,
-    archive_realpath: &'a Path,
-}
-
-fn ensure_archive_realpath(archive: &Path) -> sarf::Result<PathBuf> {
-    match std::fs::canonicalize(archive) {
-        Ok(p) => Ok(p),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            sarf::create_archive(archive)?;
-            Ok(std::fs::canonicalize(archive)?)
-        }
-        Err(e) => Err(e.into()),
-    }
-}
-
-fn recursive_add_path(ctx: &AddCtx<'_>, current: &Path, stored_as: &str) -> sarf::Result<()> {
-    let root_meta = std::fs::symlink_metadata(current)?;
-    let root_ft = root_meta.file_type();
-
-    if root_ft.is_dir() {
-        sarf::add_dir(ctx.archive, current, stored_as)?;
-
-        for entry in std::fs::read_dir(current)? {
-            let entry = entry?;
-            let entry_path = entry.path();
-
-            let entry_file_name = entry.file_name();
-            let entry_file_name = entry_file_name
-                .to_str()
-                .ok_or(sarf::Error::BadPath("not utf-8".into()))?;
-            let entry_file_name = entry_file_name.replace('\\', "/");
-
-            let entry_stored_as = join_stored_path(stored_as, &entry_file_name);
-
-            let meta = std::fs::symlink_metadata(&entry_path)?;
-            let ft = meta.file_type();
-
-            if ft.is_dir() {
-                recursive_add_path(ctx, &entry_path, &entry_stored_as)?;
-            } else if ft.is_file() {
-                recursive_add_file(ctx, &entry_path, &entry_stored_as)?;
-            } else if ft.is_symlink() {
-                eprintln!("skipping symlink {}", entry_path.display());
-            }
-        }
-    } else if root_ft.is_file() {
-        recursive_add_file(ctx, current, stored_as)?;
-    } else if root_ft.is_symlink() {
-        eprintln!("skipping symlink {}", current.display());
-    }
-
-    Ok(())
-}
-
-fn recursive_add_file(ctx: &AddCtx<'_>, src: &Path, stored_as: &str) -> sarf::Result<()> {
-    let entry_realpath = std::fs::canonicalize(src)?;
-    if ctx.archive_realpath == entry_realpath {
-        return Ok(());
-    }
-
-    sarf::add_file(ctx.archive, src, stored_as)?;
-
-    Ok(())
-}
-
-fn join_stored_path(parent: &str, child: &str) -> String {
-    if parent.is_empty() {
-        return String::from(child);
-    }
-
-    format!("{parent}/{child}")
 }
 
 fn mode_str(mode: u32) -> String {
@@ -263,29 +184,4 @@ fn fmt_size(bytes: u64) -> String {
     } else {
         format!("{:.1}{}", size, UNITS[i])
     }
-}
-
-fn compute_stored_as(input: &Path) -> sarf::Result<String> {
-    let s = input
-        .to_str()
-        .ok_or(sarf::Error::BadPath("not utf-8".into()))?;
-
-    // strip leading './'
-    let s = s.strip_prefix("./").unwrap_or(s);
-
-    // strip leading '/'
-    let s = s.strip_prefix("/").unwrap_or(s);
-
-    // strip trailing '/'
-    let s = s.strip_suffix("/").unwrap_or(s);
-
-    // replace windows backslash
-    let s = s.replace('\\', "/");
-
-    // check if empty
-    if s.is_empty() {
-        return Err(sarf::Error::BadPath("empty".into()));
-    }
-
-    Ok(s.to_string())
 }

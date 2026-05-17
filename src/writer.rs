@@ -3,8 +3,8 @@ use std::io::{Seek, Write};
 use std::path::Path;
 
 use crate::error::{Error, Result};
-use crate::format::*;
-use crate::validation::validate_path;
+use crate::format;
+use crate::validation::{validate_dir_path, validate_file_path};
 
 pub struct ArchiveWriter<W: Write> {
     inner: W,
@@ -37,8 +37,8 @@ impl ArchiveWriter<File> {
 
 impl<W: Write> ArchiveWriter<W> {
     pub fn new(mut inner: W) -> Result<Self> {
-        inner.write_all(MAGIC)?;
-        inner.write_all(&[VERSION])?;
+        inner.write_all(format::MAGIC)?;
+        inner.write_all(&[format::VERSION])?;
 
         Ok(Self { inner })
     }
@@ -54,7 +54,7 @@ impl<W: Write> ArchiveWriter<W> {
         mode: u32,
         mtime: i64,
     ) -> Result<()> {
-        validate_path(rel_path)?;
+        validate_file_path(rel_path)?;
 
         let rel_path_len: u16 = rel_path
             .len()
@@ -66,7 +66,7 @@ impl<W: Write> ArchiveWriter<W> {
             .try_into()
             .map_err(|_| Error::BadFile("too long".into()))?;
 
-        self.inner.write_all(&[KIND_FILE])?;
+        self.inner.write_all(&[format::KIND_FILE])?;
         self.inner.write_all(&rel_path_len.to_le_bytes())?;
         self.inner.write_all(rel_path.as_bytes())?;
         self.inner.write_all(&mode.to_le_bytes())?;
@@ -78,21 +78,14 @@ impl<W: Write> ArchiveWriter<W> {
     }
 
     pub fn append_dir(&mut self, rel_path: &str, mode: u32, mtime: i64) -> Result<()> {
-        validate_path(rel_path)?;
-
-        // ensure suffix '/' on dirs
-        let rel_path = if rel_path.ends_with("/") {
-            rel_path
-        } else {
-            &format!("{}/", rel_path)
-        };
+        validate_dir_path(rel_path)?;
 
         let rel_path_len: u16 = rel_path
             .len()
             .try_into()
             .map_err(|_| Error::BadPath(format!("too long: {rel_path}")))?;
 
-        self.inner.write_all(&[KIND_DIR])?;
+        self.inner.write_all(&[format::KIND_DIR])?;
         self.inner.write_all(&rel_path_len.to_le_bytes())?;
         self.inner.write_all(rel_path.as_bytes())?;
         self.inner.write_all(&mode.to_le_bytes())?;
@@ -103,7 +96,7 @@ impl<W: Write> ArchiveWriter<W> {
     }
 
     pub fn finish(mut self) -> Result<()> {
-        self.inner.write_all(&[KIND_END])?;
+        self.inner.write_all(&[format::KIND_END])?;
 
         Ok(())
     }

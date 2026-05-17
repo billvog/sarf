@@ -144,7 +144,7 @@ mod tests {
         {
             let mut w = ArchiveWriter::new(&mut buf).unwrap();
             w.append_file("a.txt", b"hello", 0o644, 0).unwrap();
-            w.append_dir("d", 0o755, 0).unwrap();
+            w.append_dir("d/", 0o755, 0).unwrap();
             w.finish().unwrap();
         }
 
